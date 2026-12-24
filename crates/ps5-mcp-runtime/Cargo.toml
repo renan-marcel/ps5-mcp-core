@@ -1,0 +1,12 @@
+[package]
+name = "ps5-mcp-runtime"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Reusable no_std PS5 daemon runtime (PIN persistence, TV toast, HTTP/MCP accept loop, signals) built on PS5_PayloadSDK."
+publish = false
+
+[dependencies]
+ps5-mcp-core = { path = "../ps5-mcp-core", default-features = false }
+ps5-platform = { path = "../../sdk/ps5-platform" }
+ps5-sys = { path = "../../sdk/ps5-sys" }

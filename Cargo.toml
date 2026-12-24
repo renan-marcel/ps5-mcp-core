@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ps5-mcp-core",
+]
+exclude = [
+    "crates/ps5-mcp-runtime",
+    "examples/hello-mcp",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/renan-marcel/ps5-mcp-core"

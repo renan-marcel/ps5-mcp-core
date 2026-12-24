@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "hello-mcp"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "hello_mcp"
+crate-type = ["staticlib"]
+
+[dependencies]
+ps5-mcp-core = { path = "../../crates/ps5-mcp-core", default-features = false }
+ps5-mcp-runtime = { path = "../../crates/ps5-mcp-runtime" }
+ps5-platform = { path = "../../sdk/ps5-platform" }
+ps5-sys = { path = "../../sdk/ps5-sys" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

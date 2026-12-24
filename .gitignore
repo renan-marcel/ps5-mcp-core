@@ -1,0 +1,11 @@
+/target
+/examples/hello-mcp/target
+/sdk
+/out
+/.cache
+*.elf
+*.o
+*.a
+Cargo.lock
+**/__pycache__
+.pytest_cache
