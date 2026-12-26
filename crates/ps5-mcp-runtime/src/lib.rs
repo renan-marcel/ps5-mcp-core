@@ -70,8 +70,55 @@ pub struct DaemonConfig {
     pub default_port: u16,
 }
 
+/// Immutable-after-start firmware state stored on an application struct and
+/// initialized once from [`Ps5McpApp::on_start`] before any tick or HTTP request.
+pub struct RuntimeFirmware {
+    buf: StackBuf<64>,
+}
+
+impl Default for RuntimeFirmware {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RuntimeFirmware {
+    pub const fn new() -> Self {
+        Self {
+            buf: StackBuf::new(),
+        }
+    }
+
+    pub fn set(&mut self, fw: &str) {
+        self.buf.clear();
+        if !fw.is_empty() && self.buf.write_str(fw).is_err() {
+            self.buf.clear();
+            let _ = self.buf.write_str("unavailable");
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        if self.buf.is_empty() {
+            "unavailable"
+        } else {
+            self.buf.as_str()
+        }
+    }
+}
+
 /// Application hooks implemented by every PS5 MCP daemon.
 pub trait Ps5McpApp: McpToolHandler {
+    /// Called once by [`run_daemon`] with the resolved PS5 firmware string
+    /// BEFORE the first [`Self::on_tick`] and BEFORE accepting any HTTP/MCP
+    /// connections. Store `fw` in a [`RuntimeFirmware`] field so every MCP tool
+    /// sees the firmware immediately without waiting for `GET /api/status`.
+    fn on_start(&mut self, _fw: &str) {}
+
+    /// Read-only view of the initialized firmware string (no extra syscalls or globals).
+    fn firmware_str(&self) -> &str {
+        "unavailable"
+    }
+
     /// Fill `out` with the JSON body returned by `GET /api/status` (unauthenticated).
     fn status_json(&mut self, fw: &str, out: &mut StackBuf<512>);
 
@@ -310,7 +357,23 @@ fn handle_connection<A: Ps5McpApp>(
     if req.method == HttpMethod::Get && req.path == "/api/status" {
         let mut status = StackBuf::<512>::new();
         app.status_json(fw_str, &mut status);
-        send_http_response(&mut writer, "200 OK", "application/json", status.as_bytes(), true);
+        if status.is_overflowed() || status.is_empty() {
+            send_http_response(
+                &mut writer,
+                "500 Internal Server Error",
+                "application/json",
+                b"{\"ok\":false,\"error\":\"status_serialization_overflow\"}",
+                true,
+            );
+        } else {
+            send_http_response(
+                &mut writer,
+                "200 OK",
+                "application/json",
+                status.as_bytes(),
+                true,
+            );
+        }
         return false;
     }
 
@@ -442,8 +505,16 @@ pub fn run_daemon<A: Ps5McpApp>(
     let mut auth = AuthGuard::new(pin);
 
     let mut fw_buf = [0u8; 64];
-    let fw_len = unsafe { ffi::ps5_mcp_fw_string(fw_buf.as_mut_ptr().cast(), fw_buf.len()) };
-    let fw_str = core::str::from_utf8(&fw_buf[..fw_len]).unwrap_or("PS5");
+    let fw_len = unsafe { ffi::ps5_mcp_fw_string(fw_buf.as_mut_ptr().cast(), fw_buf.len()) }
+        .min(fw_buf.len());
+    let fw_str = match core::str::from_utf8(&fw_buf[..fw_len]) {
+        Ok(s) if !s.is_empty() => s,
+        _ => "unavailable",
+    };
+
+    // Deliver the resolved firmware to the application before opening the
+    // listener, running the first on_tick, or accepting any HTTP/MCP requests.
+    app.on_start(fw_str);
 
     let listen_fd = unsafe { ffi::ps5_mcp_tcp_listen(port) };
     if listen_fd < 0 {

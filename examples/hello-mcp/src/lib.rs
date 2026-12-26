@@ -5,11 +5,11 @@
 use core::ffi::{c_char, c_int};
 use core::fmt::Write;
 
-use ps5_mcp_core::buf::StackBuf;
+use ps5_mcp_core::buf::{write_json_escaped, StackBuf};
 use ps5_mcp_core::http::HttpWriter;
 use ps5_mcp_core::json::{json_get_str, unescape_json_str};
-use ps5_mcp_core::mcp::{send_tool_text, McpServerInfo, McpToolHandler};
-use ps5_mcp_runtime::{run_daemon, DaemonConfig, Ps5McpApp};
+use ps5_mcp_core::mcp::{send_streaming_tool_text_fn, send_tool_text, McpServerInfo, McpToolHandler};
+use ps5_mcp_runtime::{run_daemon, DaemonConfig, Ps5McpApp, RuntimeFirmware};
 
 const TOOLS_JSON: &str = r#"[
 {"name":"ps5_hello_info","description":"Return PS5 firmware and live memory statistics from PS5_PayloadSDK.","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{}}},
@@ -25,13 +25,13 @@ const WEB_UI: &str = r#"<!DOCTYPE html><meta charset="utf-8"><title>hello-mcp (P
 </body>"#;
 
 struct HelloApp {
-    fw_buf: StackBuf<64>,
+    fw: RuntimeFirmware,
 }
 
 impl HelloApp {
     const fn new() -> Self {
         Self {
-            fw_buf: StackBuf::new(),
+            fw: RuntimeFirmware::new(),
         }
     }
 }
@@ -57,16 +57,16 @@ impl McpToolHandler for HelloApp {
             "ps5_hello_info" => {
                 let mut info = ps5_sys::MemoryInfo::default();
                 let ok_mem = unsafe { ps5_sys::ps5_memory_info_query(&mut info) };
-                let mut out = StackBuf::<384>::new();
-                let _ = write!(
-                    out,
-                    "{{\"ok\":true,\"firmware\":\"{}\",\"memory_ok\":{},\"direct_free\":{},\"flexible_available\":{}}}",
-                    self.fw_buf.as_str(),
-                    ok_mem,
-                    info.direct_free,
-                    info.flexible_available
-                );
-                send_tool_text(writer, id_raw, out.as_str(), false);
+                let fw = self.firmware_str();
+                send_streaming_tool_text_fn(writer, id_raw, false, |out| {
+                    out.write_str("{\"ok\":true,\"firmware\":\"")?;
+                    write_json_escaped(out, fw)?;
+                    write!(
+                        out,
+                        "\",\"memory_ok\":{},\"direct_free\":{},\"flexible_available\":{}}}",
+                        ok_mem, info.direct_free, info.flexible_available
+                    )
+                });
             }
             "ps5_hello_notify" => {
                 let Some(raw) = json_get_str(arguments_json, "message") else {
@@ -86,15 +86,22 @@ impl McpToolHandler for HelloApp {
 }
 
 impl Ps5McpApp for HelloApp {
+    fn on_start(&mut self, fw: &str) {
+        self.fw.set(fw);
+    }
+
+    fn firmware_str(&self) -> &str {
+        self.fw.as_str()
+    }
+
     fn status_json(&mut self, fw: &str, out: &mut StackBuf<512>) {
-        self.fw_buf.clear();
-        let _ = self.fw_buf.write_str(fw);
-        let _ = write!(
-            out,
-            "{{\"ok\":true,\"name\":\"hello-mcp\",\"version\":\"{}\",\"firmware\":\"{}\",\"mcp_endpoint\":\"/mcp\"}}",
-            env!("CARGO_PKG_VERSION"),
-            fw
-        );
+        let _ = (|| -> core::fmt::Result {
+            out.write_str("{\"ok\":true,\"name\":\"hello-mcp\",\"version\":\"")?;
+            write_json_escaped(out, env!("CARGO_PKG_VERSION"))?;
+            out.write_str("\",\"firmware\":\"")?;
+            write_json_escaped(out, fw)?;
+            out.write_str("\",\"mcp_endpoint\":\"/mcp\"}")
+        })();
     }
 
     fn web_ui_html(&self) -> Option<&'static str> {

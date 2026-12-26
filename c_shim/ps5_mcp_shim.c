@@ -13,6 +13,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <ps5/kernel.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -164,29 +165,47 @@ int ps5_mcp_recv_byte(int fd, uint8_t *out, int timeout_ms) {
     return 1;
 }
 
-size_t ps5_mcp_fw_string(char *out_buf, size_t out_cap) {
-    if (out_cap == 0) {
+static size_t clamp_snprintf(int n, size_t cap) {
+    if (n <= 0 || cap == 0) {
         return 0;
     }
-    char rel[64];
-    size_t rel_len = sizeof(rel) - 1;
-    memset(rel, 0, sizeof(rel));
-    if (sysctlbyname("kern.sdk_version", rel, &rel_len, NULL, 0) == 0 && rel_len >= 4) {
-        uint32_t ver = 0;
-        memcpy(&ver, rel, 4);
-        unsigned major = (ver >> 24) & 0xFF;
-        unsigned minor = (ver >> 16) & 0xFF;
+    return (size_t)n < cap ? (size_t)n : cap - 1;
+}
+
+size_t ps5_mcp_fw_string(char *out_buf, size_t out_cap) {
+    if (!out_buf || out_cap == 0) {
+        return 0;
+    }
+    if (out_cap == 1) {
+        out_buf[0] = '\0';
+        return 0;
+    }
+
+    /*
+     * Primary source: PS5_PayloadSDK kernel_get_fw_version() reads the
+     * console's PS5 system firmware version (e.g. 0x13600038 -> "FW13.60",
+     * 0x14420000 -> "FW14.42"), matching Settings -> System Software.
+     */
+    uint32_t ver = kernel_get_fw_version();
+    if (ver == 0) {
+        /* Secondary fallback: kern.sdk_version sysctl (still PS5 FW, never OS release). */
+        uint32_t sysctl_ver = 0;
+        size_t ver_len = sizeof(sysctl_ver);
+        if (sysctlbyname("kern.sdk_version", &sysctl_ver, &ver_len, NULL, 0) == 0 &&
+            ver_len >= sizeof(uint32_t) && sysctl_ver != 0) {
+            ver = sysctl_ver;
+        }
+    }
+    if (ver != 0) {
+        unsigned major = (ver >> 24) & 0xFFU;
+        unsigned minor = (ver >> 16) & 0xFFU;
         int n = snprintf(out_buf, out_cap, "FW%02x.%02x", major, minor);
-        return n > 0 ? (size_t)n : 0;
+        return clamp_snprintf(n, out_cap);
     }
-    rel_len = sizeof(rel) - 1;
-    if (sysctlbyname("kern.osrelease", rel, &rel_len, NULL, 0) == 0 && rel[0] != '\0') {
-        rel[sizeof(rel) - 1] = '\0';
-        int n = snprintf(out_buf, out_cap, "%s", rel);
-        return n > 0 ? (size_t)n : 0;
-    }
-    int n = snprintf(out_buf, out_cap, "PS5");
-    return n > 0 ? (size_t)n : 0;
+
+    /* Do not mix kern.osrelease into firmware; report unavailability explicitly. */
+    int n = snprintf(out_buf, out_cap, "unavailable");
+    return clamp_snprintf(n, out_cap);
 }
 
 void ps5_mcp_replace_previous(const char *comm_prefix) {
