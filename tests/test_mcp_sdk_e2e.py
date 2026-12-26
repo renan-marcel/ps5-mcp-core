@@ -71,11 +71,20 @@ async def test_official_mcp_sdk_against_ps5_mcp_core() -> None:
                     assert init.server_info.version == "0.1.0"
 
                     tools = await s.list_tools()
-                    assert {t.name for t in tools.tools} == {"core_echo", "core_image"}
+                    assert {t.name for t in tools.tools} == {"core_echo", "core_image", "core_large"}
 
-                    echo = await s.call_tool("core_echo", {"msg": "ps5-rust"})
+                    echo = await s.call_tool("core_echo", {"msg": "Ação 🎮 \"ps5\" \\rust"})
                     assert not echo.is_error
-                    assert json.loads(echo.content[0].text)["echo"] == "ps5-rust"
+                    assert json.loads(echo.content[0].text)["echo"] == "Ação 🎮 \"ps5\" \\rust"
+
+                    large = await s.call_tool("core_large", {})
+                    assert not large.is_error
+                    parsed_large = json.loads(large.content[0].text)
+                    assert parsed_large["ok"] is True
+                    assert parsed_large["count"] == 40
+                    assert len(parsed_large["items"]) == 40
+                    assert parsed_large["items"][0]["label"] == "Ação 🎮 \"quoted\" \\path\\title"
+                    assert parsed_large["items"][39]["idx"] == 39
 
                     img = await s.call_tool("core_image", {})
                     assert not img.is_error

@@ -148,6 +148,26 @@ pub fn decode_query_value<'a>(raw: &str, out: &'a mut [u8], keep_plus: bool) -> 
     core::str::from_utf8(&out[..len]).unwrap_or("")
 }
 
+/// Write standard PS5 MCP HTTP/1.1 response headers with exact `Content-Length`.
+pub fn send_http_header<W: HttpWriter>(
+    writer: &mut W,
+    status: &str,
+    content_type: &str,
+    content_length: usize,
+) -> bool {
+    let mut hdr = StackBuf::<512>::new();
+    if write!(
+        hdr,
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-PIN, Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version\r\nAccess-Control-Expose-Headers: Mcp-Session-Id\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        status, content_type, content_length
+    )
+    .is_err()
+    {
+        return false;
+    }
+    writer.write_all(hdr.as_bytes())
+}
+
 /// Write an HTTP/1.1 response from scattered slices without allocating a combined body buffer.
 pub fn send_http_parts<W: HttpWriter>(
     writer: &mut W,
@@ -158,15 +178,9 @@ pub fn send_http_parts<W: HttpWriter>(
 ) {
     let mut total_len = 0usize;
     for p in parts {
-        total_len += p.len();
+        total_len = total_len.saturating_add(p.len());
     }
-    let mut hdr = StackBuf::<512>::new();
-    let _ = write!(
-        hdr,
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-PIN, Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version\r\nAccess-Control-Expose-Headers: Mcp-Session-Id\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        status, content_type, total_len
-    );
-    if !writer.write_all(hdr.as_bytes()) || !send_body {
+    if !send_http_header(writer, status, content_type, total_len) || !send_body {
         return;
     }
     for p in parts {
@@ -208,20 +222,26 @@ pub fn send_auth_failure<W: HttpWriter>(writer: &mut W, outcome: AuthOutcome) {
     let mut body = StackBuf::<160>::new();
     match outcome {
         AuthOutcome::Rejected { remaining_tries } => {
-            let _ = write!(
+            if write!(
                 body,
                 "{{\"ok\":false,\"error\":\"auth_failed\",\"remaining_tries\":{}}}",
                 remaining_tries
-            );
-            send_http_response(writer, "401 Unauthorized", "application/json", body.as_bytes(), true);
+            )
+            .is_ok()
+            {
+                send_http_response(writer, "401 Unauthorized", "application/json", body.as_bytes(), true);
+            }
         }
         AuthOutcome::Locked { remaining_ms } => {
-            let _ = write!(
+            if write!(
                 body,
                 "{{\"ok\":false,\"error\":\"locked\",\"remaining_ms\":{}}}",
                 remaining_ms
-            );
-            send_http_response(writer, "429 Too Many Requests", "application/json", body.as_bytes(), true);
+            )
+            .is_ok()
+            {
+                send_http_response(writer, "429 Too Many Requests", "application/json", body.as_bytes(), true);
+            }
         }
         AuthOutcome::Accepted => {}
     }

@@ -12,15 +12,18 @@ use ps5_mcp_core::http::{
     send_cors_preflight, send_favicon_204, send_http_response, send_pin_required, HttpMethod,
     HttpWriter,
 };
-use ps5_mcp_core::json::json_get_str;
+use ps5_mcp_core::buf::write_json_escaped;
+use ps5_mcp_core::json::{json_get_str, unescape_json_str};
 use ps5_mcp_core::mcp::{
-    handle_mcp_http, send_tool_image_and_text, send_tool_text, McpServerInfo, McpToolHandler,
+    handle_mcp_http, send_streaming_tool_text_fn, send_tool_image_and_text, send_tool_text,
+    McpServerInfo, McpToolHandler,
 };
 use ps5_mcp_core::CORE_VERSION;
 
 const TOOLS_JSON: &str = r#"[
 {"name":"core_echo","description":"Echo a message","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","required":["msg"],"properties":{"msg":{"type":"string"}}}},
-{"name":"core_image","description":"Return a 1x1 PNG ImageContent + metadata TextContent","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{}}}
+{"name":"core_image","description":"Return a 1x1 PNG ImageContent + metadata TextContent","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{}}},
+{"name":"core_large","description":"Return a >4 KiB UTF-8 JSON payload via two-pass streaming","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{}}}
 ]"#;
 
 // 1x1 transparent PNG in base64
@@ -47,8 +50,14 @@ impl McpToolHandler for MockCoreApp {
     ) {
         match name {
             "core_echo" => {
-                let msg = json_get_str(arguments_json, "msg").unwrap_or("");
-                send_tool_text(writer, id_raw, &format!(r#"{{"echo":"{msg}"}}"#), false);
+                let raw = json_get_str(arguments_json, "msg").unwrap_or("");
+                let mut dec = [0u8; 256];
+                let msg = unescape_json_str(raw, &mut dec);
+                send_streaming_tool_text_fn(writer, id_raw, false, |out| {
+                    out.write_str("{\"echo\":\"")?;
+                    write_json_escaped(out, msg)?;
+                    out.write_str("\"}")
+                });
             }
             "core_image" => {
                 send_tool_image_and_text(
@@ -58,6 +67,22 @@ impl McpToolHandler for MockCoreApp {
                     TINY_PNG_B64,
                     r#"{"width":1,"height":1}"#,
                 );
+            }
+            "core_large" => {
+                send_streaming_tool_text_fn(writer, id_raw, false, |out| {
+                    out.write_str("{\"ok\":true,\"items\":[")?;
+                    for i in 0..40 {
+                        if i > 0 {
+                            out.write_str(",")?;
+                        }
+                        out.write_str("{\"idx\":")?;
+                        write!(out, "{}", i)?;
+                        out.write_str(",\"label\":\"")?;
+                        write_json_escaped(out, "Ação 🎮 \"quoted\" \\path\\title")?;
+                        out.write_str("\"}")?;
+                    }
+                    out.write_str("],\"count\":40}")
+                });
             }
             _ => send_tool_text(writer, id_raw, "Unknown tool", true),
         }
