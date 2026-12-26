@@ -1,6 +1,6 @@
 [package]
 name = "ps5-mcp-runtime"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Reusable no_std PS5 daemon runtime (PIN persistence, TV toast, HTTP/MCP accept loop, signals) built on PS5_PayloadSDK."

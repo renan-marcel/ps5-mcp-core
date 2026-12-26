@@ -68,7 +68,7 @@ async def test_official_mcp_sdk_against_ps5_mcp_core() -> None:
                 async with ClientSession(r, w) as s:
                     init = await s.initialize()
                     assert init.server_info.name == "ps5-mcp-core-mock"
-                    assert init.server_info.version == "0.1.0"
+                    assert init.server_info.version == "0.2.0"
 
                     tools = await s.list_tools()
                     assert {t.name for t in tools.tools} == {"core_echo", "core_image", "core_large"}
